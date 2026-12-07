@@ -43,7 +43,7 @@ def _group(value):
 
 
 def _address(value):
-    text = _text(value, 9, 19)
+    text = _text(value, 7, 19)
     groups = text.split(":")
     if len(groups) != 4:
         _fail()
@@ -145,6 +145,8 @@ def parse_segment(document):
         macs.add(mac)
         ports.add(port)
         frozen_anchors.append({"address": address, "mac": mac, "port": port})
+    if router not in addresses:
+        _fail()
 
     bindings = document["bindings"]
     if not isinstance(bindings, list) or len(bindings) > cap:
@@ -260,16 +262,16 @@ def effective_action(state, address, mac):
 
 
 def _message_reason(state, fields):
-    if fields["hop_limit"] < 200:
+    if fields["hop_limit"] != 255:
         return "bad_hop_limit"
     if fields["source"] == UNSPEC:
-        if fields["kind"] != "unsolicited":
+        if fields["kind"] != "unsolicited" or not fields["override"]:
             return "bad_source"
     elif not _in_segment(state, fields["source"]):
         return "bad_source"
     if not _in_segment(state, fields["target"]):
         return "bad_message"
-    if fields["target"].split(":")[0] == "0":
+    if fields["target"].split(":")[3] == "0":
         return "bad_message"
     return ""
 
@@ -278,10 +280,10 @@ def _anchor_reason(state, fields):
     for entry in state["anchors"]:
         if entry["address"] != fields["target"]:
             continue
-        if entry["mac"] != fields["target_mac"]:
+        if entry["mac"] != fields["target_mac"] or entry["port"] != fields["port"]:
             return "anchor_spoof"
         return ""
-    if fields["router_flag"] and fields["port"] not in _anchor_ports(state):
+    if fields["router_flag"] and fields["target"] != state["router"]:
         return "router_spoof"
     return ""
 
@@ -292,14 +294,16 @@ def _binding_reason(state, fields):
             continue
         if entry["mac"] == fields["target_mac"]:
             return ""
-        if fields["override"]:
+        if not fields["override"]:
             return "binding_conflict"
+        if fields["port"] not in _anchor_ports(state):
+            return "override_denied"
         return ""
     return ""
 
 
 def _probe_reason(state, fields):
-    if fields["target"] in state["tentative"] and fields["kind"] == "solicited":
+    if fields["target"] in state["tentative"]:
         return "tentative_conflict"
     return ""
 
@@ -315,7 +319,7 @@ def _reject(stage, reason):
         "port": "",
         "action": "",
         "bindings": 0,
-        "hop_limit": 255,
+        "hop_limit": 0,
         "kind": "",
         "router": False,
         "segment": "",
